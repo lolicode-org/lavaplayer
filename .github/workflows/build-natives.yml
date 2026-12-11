@@ -22,9 +22,11 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
-    build-linux:
+    build-zig:
         runs-on: ubuntu-latest
         env:
+            ZIG_VER: "0.16.0"
+            ZIG_SHA256: "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
             CCACHE: ccache
             CMAKE_C_COMPILER_LAUNCHER: ccache
             CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -32,136 +34,126 @@ jobs:
             fail-fast: false
             matrix:
                 include:
+                    # Linux glibc (pinned to glibc 2.17 for broad distro compatibility)
                     - target: linux-x86-64
-                      apt_packages: ""
-                      configure_host: native
-                      toolchain: ""
+                      zig_target: x86_64-linux-gnu.2.17
+                      zig_flags: ""
+                      configure_host: x86_64-linux-gnu
+                      cmake_system: Linux
+                      cmake_proc: x86_64
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
 
                     - target: linux-x86
-                      apt_packages: gcc-i686-linux-gnu g++-i686-linux-gnu binutils-i686-linux-gnu
+                      zig_target: x86-linux-gnu.2.17
+                      zig_flags: ""
                       configure_host: i686-linux-gnu
-                      toolchain: cmake/toolchain-linux-x86.cmake
+                      cmake_system: Linux
+                      cmake_proc: x86
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
 
                     - target: linux-arm
-                      apt_packages: gcc-arm-linux-gnueabi g++-arm-linux-gnueabi binutils-arm-linux-gnueabi
+                      zig_target: arm-linux-gnueabi.2.17
+                      zig_flags: ""
                       configure_host: arm-linux-gnueabi
-                      toolchain: cmake/toolchain-linux-arm.cmake
+                      cmake_system: Linux
+                      cmake_proc: arm
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
 
                     - target: linux-armhf
-                      apt_packages: gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf binutils-arm-linux-gnueabihf
+                      zig_target: arm-linux-gnueabihf.2.17
+                      zig_flags: ""
                       configure_host: arm-linux-gnueabihf
-                      toolchain: cmake/toolchain-linux-armhf.cmake
+                      cmake_system: Linux
+                      cmake_proc: arm
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
 
                     - target: linux-aarch32
-                      apt_packages: gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf binutils-arm-linux-gnueabihf
+                      zig_target: arm-linux-gnueabihf.2.17
+                      zig_flags: "-mcpu=generic+v8a+neon+fp_armv8"
                       configure_host: arm-linux-gnueabihf
-                      toolchain: cmake/toolchain-linux-aarch32.cmake
+                      cmake_system: Linux
+                      cmake_proc: arm
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
 
                     - target: linux-aarch64
-                      apt_packages: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu
+                      zig_target: aarch64-linux-gnu.2.17
+                      zig_flags: ""
                       configure_host: aarch64-linux-gnu
-                      toolchain: cmake/toolchain-linux-aarch64.cmake
+                      cmake_system: Linux
+                      cmake_proc: aarch64
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
 
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v7
-
-            - name: Cache dist output
-              if: inputs.skip-cache != true
-              id: dist-cache
-              uses: actions/cache@v6
-              with:
-                  path: natives/dist/${{ matrix.target }}
-                  key: natives-dist-v2-${{ matrix.target }}-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}
-
-            - name: Install build tools and cross-compiler
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              run: |
-                  sudo apt-get update -qq
-                  sudo apt-get install -y libtool autoconf ${{ matrix.apt_packages }}
-
-            - name: Setup Java
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: actions/setup-java@v6
-              with:
-                  distribution: zulu
-                  java-version: 17
-
-            - name: Setup Gradle
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: gradle/actions/setup-gradle@v6
-              with:
-                  cache-provider: 'basic'
-
-            - name: Download sources
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              run: ./gradlew :natives:load --no-daemon
-
-            - name: Setup ccache
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: hendrikmuhs/ccache-action@v1.2.27  # It's immutable so using tag should be okay
-              with:
-                  key: ccache-${{ matrix.target }}
-                  max-size: 500M
-
-            - name: Build static dependencies
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              working-directory: natives
-              env:
-                  NATIVES_DIR: ${{ github.workspace }}/natives
-              run: |
-                  chmod +x scripts/build-linux-deps.sh
-                  TOOLCHAIN=""
-                  if [ -n "${{ matrix.toolchain }}" ]; then
-                      TOOLCHAIN="${{ github.workspace }}/natives/${{ matrix.toolchain }}"
-                  fi
-                  scripts/build-linux-deps.sh "${{ matrix.configure_host }}" "$TOOLCHAIN"
-
-            - name: Build connector
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              working-directory: natives
-              run: |
-                  TARGET="${{ matrix.target }}"
-                  DIST_DIR="${{ github.workspace }}/natives/dist/${TARGET}"
-                  BUILD_DIR="${{ github.workspace }}/natives/build/${TARGET}"
-                  mkdir -p "$DIST_DIR" "$BUILD_DIR"
-
-                  TOOLCHAIN_ARGS=""
-                  if [ -n "${{ matrix.toolchain }}" ]; then
-                      TOOLCHAIN_ARGS="-DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/natives/${{ matrix.toolchain }}"
-                  fi
-
-                  cd "$BUILD_DIR"
-                  DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" \
-                  cmake "${{ github.workspace }}/natives" \
-                      -DCMAKE_BUILD_TYPE=Release \
-                      $TOOLCHAIN_ARGS
-                  DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" cmake --build . -j"$(nproc)"
-
-            - name: Upload artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: natives-${{ matrix.target }}
-                  path: natives/dist/${{ matrix.target }}/
-                  if-no-files-found: error
-
-    build-linux-musl:
-        runs-on: ubuntu-latest
-        env:
-            CCACHE: ccache
-            CMAKE_C_COMPILER_LAUNCHER: ccache
-            CMAKE_CXX_COMPILER_LAUNCHER: ccache
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
+                    # Linux musl
                     - target: linux-musl-x86-64
-                      musl_host: x86_64-linux-musl
-                      musl_toolchain: cmake/toolchain-linux-musl-x86-64.cmake
+                      zig_target: x86_64-linux-musl
+                      zig_flags: ""
+                      configure_host: x86_64-linux-musl
+                      cmake_system: Linux
+                      cmake_proc: x86_64
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
 
                     - target: linux-musl-aarch64
-                      musl_host: aarch64-linux-musl
-                      musl_toolchain: cmake/toolchain-linux-musl-aarch64.cmake
+                      zig_target: aarch64-linux-musl
+                      zig_flags: ""
+                      configure_host: aarch64-linux-musl
+                      cmake_system: Linux
+                      cmake_proc: aarch64
+                      output_file: libconnector.so
+                      artifact_prefix: native-target
+
+                    # macOS / Darwin (merged into a single universal dylib in package-natives)
+                    - target: darwin-x86-64
+                      zig_target: x86_64-macos.11.0
+                      zig_flags: ""
+                      configure_host: x86_64-apple-darwin
+                      cmake_system: Darwin
+                      cmake_proc: x86_64
+                      output_file: libconnector.dylib
+                      artifact_prefix: darwin-slice
+
+                    - target: darwin-aarch64
+                      zig_target: aarch64-macos.11.0
+                      zig_flags: ""
+                      configure_host: aarch64-apple-darwin
+                      cmake_system: Darwin
+                      cmake_proc: arm64
+                      output_file: libconnector.dylib
+                      artifact_prefix: darwin-slice
+
+                    # Windows (MinGW/UCRT via Zig; static libmpg123, single connector.dll)
+                    - target: win-x86-64
+                      zig_target: x86_64-windows-gnu
+                      zig_flags: ""
+                      configure_host: x86_64-w64-mingw32
+                      cmake_system: Windows
+                      cmake_proc: AMD64
+                      output_file: connector.dll
+                      artifact_prefix: native-target
+
+                    - target: win-x86
+                      zig_target: x86-windows-gnu
+                      zig_flags: ""
+                      configure_host: i686-w64-mingw32
+                      cmake_system: Windows
+                      cmake_proc: X86
+                      output_file: connector.dll
+                      artifact_prefix: native-target
+
+                    - target: win-aarch64
+                      zig_target: aarch64-windows-gnu
+                      zig_flags: ""
+                      configure_host: aarch64-w64-mingw32
+                      cmake_system: Windows
+                      cmake_proc: ARM64
+                      output_file: connector.dll
+                      artifact_prefix: native-target
 
         steps:
             - name: Checkout
@@ -173,24 +165,10 @@ jobs:
               uses: actions/cache@v6
               with:
                   path: natives/dist/${{ matrix.target }}
-                  key: natives-dist-v2-${{ matrix.target }}-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}
+                  key: natives-dist-v3-${{ matrix.target }}-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}
 
-            - name: Install build tools
+            - name: Install Zig toolchain
               if: steps.dist-cache.outputs.cache-hit != 'true'
-              run: |
-                  sudo apt-get update -qq
-                  sudo apt-get install -y libtool autoconf
-
-            - name: Install musl tools (x86-64 only)
-              if: steps.dist-cache.outputs.cache-hit != 'true' && matrix.target == 'linux-musl-x86-64'
-              run: |
-                  sudo apt-get install -y musl-tools
-
-            - name: Install Zig for musl-aarch64 cross-compilation
-              if: steps.dist-cache.outputs.cache-hit != 'true' && matrix.target == 'linux-musl-aarch64'
-              env:
-                  ZIG_SHA256: 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
-                  ZIG_VER: 0.16.0
               run: |
                   ZIG_DIR="/opt/zig-x86_64-linux-${ZIG_VER}"
                   curl -fsSL "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz" \
@@ -199,23 +177,22 @@ jobs:
                   sudo tar xf /tmp/zig.tar.xz -C /opt
                   test -x "${ZIG_DIR}/zig"
                   sudo ln -sf "${ZIG_DIR}/zig" /usr/local/bin/zig
-                  printf '#!/bin/sh\nexec zig cc -target aarch64-linux-musl "$@"\n' \
-                      | sudo tee /usr/local/bin/aarch64-linux-musl-gcc > /dev/null
-                  printf '#!/bin/sh\nexec zig c++ -target aarch64-linux-musl "$@"\n' \
-                      | sudo tee /usr/local/bin/aarch64-linux-musl-g++ > /dev/null
-                  printf '#!/bin/sh\nexec zig ar "$@"\n' \
-                      | sudo tee /usr/local/bin/aarch64-linux-musl-ar > /dev/null
-                  printf '#!/bin/sh\nexec zig ranlib "$@"\n' \
-                      | sudo tee /usr/local/bin/aarch64-linux-musl-ranlib > /dev/null
-                  printf '#!/bin/sh\nexec strip "$@"\n' \
-                      | sudo tee /usr/local/bin/aarch64-linux-musl-strip > /dev/null
-                  sudo chmod +x \
-                      /usr/local/bin/aarch64-linux-musl-gcc \
-                      /usr/local/bin/aarch64-linux-musl-g++ \
-                      /usr/local/bin/aarch64-linux-musl-ar \
-                      /usr/local/bin/aarch64-linux-musl-ranlib \
-                      /usr/local/bin/aarch64-linux-musl-strip
-                  echo "MUSL_CROSS_PATH=/usr/local" >> "$GITHUB_ENV"
+
+                  TOOLCHAIN_BIN="${RUNNER_TEMP}/zig-bin/${{ matrix.target }}"
+                  chmod +x natives/scripts/setup-zig-toolchain.sh
+                  natives/scripts/setup-zig-toolchain.sh "$TOOLCHAIN_BIN" "${{ matrix.zig_target }}" "${{ matrix.zig_flags }}"
+
+                  {
+                      echo "ZIG_TOOLCHAIN_BIN=${TOOLCHAIN_BIN}"
+                      echo "ZIG_SYSTEM_NAME=${{ matrix.cmake_system }}"
+                      echo "ZIG_SYSTEM_PROCESSOR=${{ matrix.cmake_proc }}"
+                      echo "CC=${TOOLCHAIN_BIN}/cc"
+                      echo "CXX=${TOOLCHAIN_BIN}/cxx"
+                      echo "AR=${TOOLCHAIN_BIN}/ar"
+                      echo "RANLIB=${TOOLCHAIN_BIN}/ranlib"
+                      echo "STRIP=${TOOLCHAIN_BIN}/strip"
+                      echo "CCACHE_COMPILERCHECK=string:zig-${ZIG_VER}-${{ matrix.zig_target }}-${{ matrix.zig_flags }}"
+                  } >> "$GITHUB_ENV"
 
             - name: Setup Java
               if: steps.dist-cache.outputs.cache-hit != 'true'
@@ -236,28 +213,10 @@ jobs:
 
             - name: Setup ccache
               if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: hendrikmuhs/ccache-action@v1.2.27
+              uses: hendrikmuhs/ccache-action@v1.2.27  # Immutable tag
               with:
-                  key: ccache-${{ matrix.target }}
+                  key: ccache-v3-${{ matrix.target }}
                   max-size: 500M
-
-            - name: Set CC for musl-aarch64
-              if: steps.dist-cache.outputs.cache-hit != 'true' && matrix.target == 'linux-musl-aarch64'
-              run: |
-                  echo "CC=${MUSL_CROSS_PATH}/bin/aarch64-linux-musl-gcc" >> "$GITHUB_ENV"
-                  echo "CXX=${MUSL_CROSS_PATH}/bin/aarch64-linux-musl-g++" >> "$GITHUB_ENV"
-                  echo "AR=${MUSL_CROSS_PATH}/bin/aarch64-linux-musl-ar" >> "$GITHUB_ENV"
-                  echo "RANLIB=${MUSL_CROSS_PATH}/bin/aarch64-linux-musl-ranlib" >> "$GITHUB_ENV"
-                  echo "STRIP=${MUSL_CROSS_PATH}/bin/aarch64-linux-musl-strip" >> "$GITHUB_ENV"
-
-            - name: Set CC for musl-x86-64
-              if: steps.dist-cache.outputs.cache-hit != 'true' && matrix.target == 'linux-musl-x86-64'
-              run: |
-                  echo "CC=musl-gcc" >> "$GITHUB_ENV"
-                  echo "CXX=g++" >> "$GITHUB_ENV"
-                  echo "AR=ar" >> "$GITHUB_ENV"
-                  echo "RANLIB=ranlib" >> "$GITHUB_ENV"
-                  echo "STRIP=strip" >> "$GITHUB_ENV"
 
             - name: Build static dependencies
               if: steps.dist-cache.outputs.cache-hit != 'true'
@@ -265,9 +224,8 @@ jobs:
               env:
                   NATIVES_DIR: ${{ github.workspace }}/natives
               run: |
-                  chmod +x scripts/build-linux-deps.sh
-                  TOOLCHAIN="${{ github.workspace }}/natives/${{ matrix.musl_toolchain }}"
-                  scripts/build-linux-deps.sh "${{ matrix.musl_host }}" "$TOOLCHAIN"
+                  chmod +x scripts/build-deps.sh
+                  scripts/build-deps.sh "${{ matrix.configure_host }}" "${{ github.workspace }}/natives/cmake/toolchain-zig.cmake"
 
             - name: Build connector
               if: steps.dist-cache.outputs.cache-hit != 'true'
@@ -277,17 +235,24 @@ jobs:
                   DIST_DIR="${{ github.workspace }}/natives/dist/${TARGET}"
                   BUILD_DIR="${{ github.workspace }}/natives/build/${TARGET}"
                   mkdir -p "$DIST_DIR" "$BUILD_DIR"
+
                   cd "$BUILD_DIR"
                   DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" \
                   cmake "${{ github.workspace }}/natives" \
                       -DCMAKE_BUILD_TYPE=Release \
-                      -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/natives/${{ matrix.musl_toolchain }}"
+                      -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/natives/cmake/toolchain-zig.cmake"
                   DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" cmake --build . -j"$(nproc)"
+
+            - name: Static validate native binary
+              run: |
+                  python3 natives/scripts/validate-native.py \
+                      --target "${{ matrix.target }}" \
+                      "natives/dist/${{ matrix.target }}/${{ matrix.output_file }}"
 
             - name: Upload artifact
               uses: actions/upload-artifact@v7
               with:
-                  name: natives-${{ matrix.target }}
+                  name: ${{ matrix.artifact_prefix }}-${{ matrix.target }}
                   path: natives/dist/${{ matrix.target }}/
                   if-no-files-found: error
 
@@ -336,7 +301,7 @@ jobs:
               uses: actions/cache@v6
               with:
                   path: natives/dist/${{ matrix.target }}
-                  key: natives-dist-v2-${{ matrix.target }}-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}
+                  key: natives-dist-v3-${{ matrix.target }}-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}
 
             - name: Setup Java
               if: steps.dist-cache.outputs.cache-hit != 'true'
@@ -345,17 +310,17 @@ jobs:
                   distribution: zulu
                   java-version: 17
 
-            - name: Setup Android SDK
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
-              with:
-                packages: 'platform-tools'
-
-            - name: Install Android NDK
+            - name: Ensure Android NDK
               if: steps.dist-cache.outputs.cache-hit != 'true'
               run: |
-                  yes | sdkmanager --install "ndk;${ANDROID_NDK_VERSION}"
-                  echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+                  SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+                  NDK_DIR="${SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}"
+                  if [ ! -d "$NDK_DIR" ]; then
+                      SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+                      (yes || true) | "$SDKMANAGER" --install "ndk;${ANDROID_NDK_VERSION}"
+                  fi
+                  test -d "$NDK_DIR"
+                  echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
 
             - name: Setup Gradle
               if: steps.dist-cache.outputs.cache-hit != 'true'
@@ -371,7 +336,7 @@ jobs:
               if: steps.dist-cache.outputs.cache-hit != 'true'
               uses: hendrikmuhs/ccache-action@v1.2.27
               with:
-                  key: ccache-${{ matrix.target }}
+                  key: ccache-v3-${{ matrix.target }}
                   max-size: 500M
 
             - name: Build static dependencies
@@ -380,7 +345,7 @@ jobs:
               env:
                   NATIVES_DIR: ${{ github.workspace }}/natives
               run: |
-                  chmod +x scripts/build-linux-deps.sh
+                  chmod +x scripts/build-deps.sh
                   TOOLCHAIN_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
                   export CC="${TOOLCHAIN_BIN}/${{ matrix.cc }}"
                   export CXX="${TOOLCHAIN_BIN}/${{ matrix.cxx }}"
@@ -392,7 +357,7 @@ jobs:
                       "-DANDROID_ABI=${{ matrix.android_abi }}" \
                       "-DANDROID_PLATFORM=android-${ANDROID_API_LEVEL}")"
                   export CMAKE_EXTRA_ARGS
-                  scripts/build-linux-deps.sh "${{ matrix.configure_host }}" ""
+                  scripts/build-deps.sh "${{ matrix.configure_host }}" ""
 
             - name: Build connector
               if: steps.dist-cache.outputs.cache-hit != 'true'
@@ -410,337 +375,70 @@ jobs:
                       -DANDROID_PLATFORM="android-${ANDROID_API_LEVEL}"
                   DIST_DIR="$DIST_DIR" cmake --build . -j"$(nproc)"
 
-            - name: Validate Android linkage
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              working-directory: natives
+            - name: Static validate Android binary
               run: |
-                  TARGET="${{ matrix.target }}"
-                  DIST_DIR="${{ github.workspace }}/natives/dist/${TARGET}"
-                  BUILD_DIR="${{ github.workspace }}/natives/build/${TARGET}"
-                  TOOLCHAIN_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-                  "${TOOLCHAIN_BIN}/llvm-readelf" -d "$DIST_DIR/libconnector.so" > "$BUILD_DIR/dynamic.txt"
-                  if grep -q "libc\\.so\\.6" "$BUILD_DIR/dynamic.txt"; then
-                      echo "Android native must not link against glibc libc.so.6"
-                      cat "$BUILD_DIR/dynamic.txt"
-                      exit 1
-                  fi
-                  if ! grep -q "Shared library: \\[libc\\.so\\]" "$BUILD_DIR/dynamic.txt"; then
-                      echo "Android native must link against Android/Bionic libc.so"
-                      cat "$BUILD_DIR/dynamic.txt"
-                      exit 1
-                  fi
+                  python3 natives/scripts/validate-native.py \
+                      --target "${{ matrix.target }}" \
+                      "natives/dist/${{ matrix.target }}/libconnector.so"
 
             - name: Upload artifact
               uses: actions/upload-artifact@v7
               with:
-                  name: natives-${{ matrix.target }}
-                  path: natives/dist/${{ matrix.target }}/
-                  if-no-files-found: error
-
-    build-darwin:
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - target: darwin-x86-64
-                      runner: macos-26-intel
-                    - target: darwin-aarch64
-                      runner: macos-26
-        runs-on: ${{ matrix.runner }}
-        env:
-            CCACHE: ccache
-            CMAKE_C_COMPILER_LAUNCHER: ccache
-            CMAKE_CXX_COMPILER_LAUNCHER: ccache
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v7
-
-            - name: Cache dist output
-              if: inputs.skip-cache != true
-              id: dist-cache
-              uses: actions/cache@v6
-              with:
-                  path: natives/dist/${{ matrix.target }}
-                  key: natives-dist-v2-${{ matrix.target }}-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}
-
-            - name: Setup Java
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: actions/setup-java@v6
-              with:
-                  distribution: zulu
-                  java-version: 17
-
-            - name: Setup Gradle
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: gradle/actions/setup-gradle@v6
-              with:
-                  cache-provider: 'basic'
-
-            - name: Download sources
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              run: ./gradlew :natives:load --no-daemon
-
-            - name: Setup ccache
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: hendrikmuhs/ccache-action@v1.2.27
-              with:
-                  key: ccache-${{ matrix.target }}
-                  max-size: 500M
-
-            - name: Build static dependencies
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              working-directory: natives
-              env:
-                  NATIVES_DIR: ${{ github.workspace }}/natives
-              run: |
-                  chmod +x scripts/build-linux-deps.sh
-                  scripts/build-linux-deps.sh native ""
-
-            - name: Build connector
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              working-directory: natives
-              run: |
-                  TARGET="${{ matrix.target }}"
-                  DIST_DIR="${{ github.workspace }}/natives/dist/${TARGET}"
-                  BUILD_DIR="${{ github.workspace }}/natives/build/${TARGET}"
-                  mkdir -p "$DIST_DIR" "$BUILD_DIR"
-                  cd "$BUILD_DIR"
-                  DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" \
-                  cmake "${{ github.workspace }}/natives" \
-                      -DCMAKE_BUILD_TYPE=Release
-                  DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" cmake --build . -j"$(sysctl -n hw.logicalcpu)"
-
-            - name: Upload artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: darwin-build-${{ matrix.target }}
-                  path: natives/dist/${{ matrix.target }}/
-                  if-no-files-found: error
-
-    merge-darwin:
-        needs: [build-darwin]
-        runs-on: macos-26
-        steps:
-            - name: Download darwin-x86-64
-              uses: actions/download-artifact@v8
-              with:
-                  name: darwin-build-darwin-x86-64
-                  path: /tmp/darwin-x86-64
-
-            - name: Download darwin-aarch64
-              uses: actions/download-artifact@v8
-              with:
-                  name: darwin-build-darwin-aarch64
-                  path: /tmp/darwin-aarch64
-
-            - name: Create universal binary with lipo
-              run: |
-                  mkdir -p /tmp/darwin
-                  lipo -create \
-                      /tmp/darwin-x86-64/libconnector.dylib \
-                      /tmp/darwin-aarch64/libconnector.dylib \
-                      -output /tmp/darwin/libconnector.dylib
-                  strip -x /tmp/darwin/libconnector.dylib
-                  lipo -info /tmp/darwin/libconnector.dylib
-
-            - name: Upload universal artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: natives-darwin
-                  path: /tmp/darwin/
-                  if-no-files-found: error
-
-    build-windows:
-        runs-on: windows-latest
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - target: win-x86-64
-                      msys_env: MINGW64
-                      msys_lib_root: /mingw64
-                      toolchain: ""
-                      msys_packages: >-
-                          mingw-w64-x86_64-gcc
-                          mingw-w64-x86_64-opus
-                          mingw-w64-x86_64-libvorbis
-                          mingw-w64-x86_64-mpg123
-                          mingw-w64-x86_64-fdk-aac
-                          mingw-w64-x86_64-libsamplerate
-                          mingw-w64-x86_64-cmake
-                          mingw-w64-x86_64-ninja
-
-                    - target: win-x86
-                      msys_env: MINGW32
-                      msys_lib_root: /mingw32
-                      toolchain: ""
-                      msys_packages: >-
-                          mingw-w64-i686-gcc
-                          mingw-w64-i686-opus
-                          mingw-w64-i686-libvorbis
-                          mingw-w64-i686-mpg123
-                          mingw-w64-i686-cmake
-                          mingw-w64-i686-ninja
-
-                    - target: win-aarch64
-                      msys_env: CLANG64
-                      msys_lib_root: /clangarm64
-                      toolchain: cmake/toolchain-win-aarch64.cmake
-                      msys_packages: >-
-                          mingw-w64-clang-x86_64-clang
-                          mingw-w64-clang-x86_64-compiler-rt
-                          mingw-w64-clang-x86_64-cmake
-                          mingw-w64-clang-x86_64-ninja
-                          mingw-w64-clang-aarch64-toolchain
-                          mingw-w64-clang-aarch64-opus
-                          mingw-w64-clang-aarch64-libvorbis
-                          mingw-w64-clang-aarch64-mpg123
-                          mingw-w64-clang-aarch64-fdk-aac
-                          mingw-w64-clang-aarch64-libsamplerate
-
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v7
-
-            - name: Cache dist output
-              if: inputs.skip-cache != true
-              id: dist-cache
-              uses: actions/cache@v6
-              with:
-                  path: natives/dist/${{ matrix.target }}
-                  key: natives-dist-v2-${{ matrix.target }}-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}
-
-            - name: Setup Java
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: actions/setup-java@v6
-              with:
-                  distribution: zulu
-                  java-version: 17
-
-            - name: Setup Gradle
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: gradle/actions/setup-gradle@v6
-              with:
-                  cache-provider: 'basic'
-
-            - name: Download sources
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              shell: cmd
-              run: gradlew.bat :natives:load --no-daemon
-
-            - name: Setup MSYS2
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
-              with:
-                  msystem: ${{ matrix.msys_env }}
-                  update: true
-                  cache: true
-                  install: ${{ matrix.msys_packages }}
-
-            - name: Build missing MINGW32 deps from source (win-x86 only)
-              if: steps.dist-cache.outputs.cache-hit != 'true' && matrix.target == 'win-x86'
-              shell: msys2 {0}
-              run: |
-                  WORKSPACE="$(cygpath -u '${{ github.workspace }}')"
-                  LIBS_DIR="${WORKSPACE}/natives/libs/64"
-                  mkdir -p "$LIBS_DIR"
-
-                  mkdir -p /tmp/fdk-aac-build && cd /tmp/fdk-aac-build
-                  cmake "${WORKSPACE}/natives/fdk-aac" \
-                      -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
-                  cmake --build .
-                  find . -name "libfdk-aac.a" -exec cp {} "$LIBS_DIR/" \;
-
-                  mkdir -p /tmp/samplerate-build && cd /tmp/samplerate-build
-                  cmake "${WORKSPACE}/natives/samplerate" \
-                      -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-                      -DLIBSAMPLERATE_EXAMPLES=OFF
-                  cmake --build .
-                  find . -name "libsamplerate.a" -exec cp {} "$LIBS_DIR/" \;
-
-            - name: Copy aarch64 builtins for cross-compilation (win-aarch64)
-              if: steps.dist-cache.outputs.cache-hit != 'true' && matrix.target == 'win-aarch64'
-              shell: msys2 {0}
-              run: |
-                  CLANG64_VER=$(clang --version | grep -oP '\b[0-9]+\b' | head -1)
-                  DEST="/clang64/lib/clang/${CLANG64_VER}/lib/aarch64-w64-windows-gnu"
-                  mkdir -p "$DEST"
-                  FOUND=$(find /clangarm64/lib/clang -name "libclang_rt.builtins*.a" 2>/dev/null | head -1)
-                  if [ -z "$FOUND" ]; then
-                      echo "ERROR: no aarch64 builtins found under /clangarm64/lib/clang"
-                      find /clangarm64/lib -maxdepth 5 2>/dev/null | head -40
-                      exit 1
-                  fi
-                  cp "$FOUND" "$DEST/libclang_rt.builtins.a"
-
-            - name: Build connector
-              if: steps.dist-cache.outputs.cache-hit != 'true'
-              shell: msys2 {0}
-              run: |
-                  TARGET="${{ matrix.target }}"
-                  LIB_ROOT="${{ matrix.msys_lib_root }}"
-                  WORKSPACE="$(cygpath -u '${{ github.workspace }}')"
-                  LIBS_DIR="${WORKSPACE}/natives/libs/64"
-                  DIST_DIR="${WORKSPACE}/natives/dist/${TARGET}"
-                  BUILD_DIR="${WORKSPACE}/natives/build/${TARGET}"
-                  mkdir -p "$LIBS_DIR" "$DIST_DIR" "$BUILD_DIR"
-
-                  # Reuse prebuilt MSYS2 static libs where available; any missing
-                  # ones were built from source into LIBS_DIR by an earlier step.
-                  for lib in opus vorbis ogg mpg123 fdk-aac samplerate; do
-                      src_a="${LIB_ROOT}/lib/lib${lib}.a"
-                      [ -f "$src_a" ] && cp "$src_a" "$LIBS_DIR/" || echo "Note: $src_a not found (may be built from source)"
-                  done
-
-                  # Cross-compiled targets supply a toolchain file; native ones don't.
-                  CMAKE_ARGS=()
-                  if [ -n "${{ matrix.toolchain }}" ]; then
-                      export CLANGARM64_ROOT="$LIB_ROOT"
-                      CMAKE_ARGS+=("-DCMAKE_TOOLCHAIN_FILE=${WORKSPACE}/natives/${{ matrix.toolchain }}")
-                  fi
-
-                  JAVA_HOME="$(cygpath -u "$JAVA_HOME")"
-                  cd "$BUILD_DIR"
-                  DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" \
-                  cmake "${WORKSPACE}/natives" \
-                      -G Ninja \
-                      -DCMAKE_BUILD_TYPE=Release \
-                      "${CMAKE_ARGS[@]}"
-                  DIST_DIR="$DIST_DIR" JAVA_HOME="$JAVA_HOME" cmake --build .
-
-                  cp "${LIB_ROOT}/bin/libmpg123-0.dll" "$DIST_DIR/"
-                  if command -v llvm-strip >/dev/null 2>&1; then
-                      llvm-strip -s "$DIST_DIR/libmpg123-0.dll"
-                  elif command -v strip >/dev/null 2>&1; then
-                      strip --strip-unneeded "$DIST_DIR/libmpg123-0.dll"
-                  fi
-
-            - name: Upload artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: natives-${{ matrix.target }}
+                  name: native-target-${{ matrix.target }}
                   path: natives/dist/${{ matrix.target }}/
                   if-no-files-found: error
 
     package-natives:
-        needs: [build-linux, build-linux-musl, build-android, merge-darwin, build-windows]
+        needs: [build-zig, build-android]
         runs-on: ubuntu-latest
         steps:
-            - name: Download all artifacts
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Download target artifacts
               uses: actions/download-artifact@v8
               with:
-                  path: /tmp/natives-artifacts
-                  pattern: "natives-*"
+                  path: /tmp/natives-artifacts/targets
+                  pattern: "native-target-*"
                   merge-multiple: false
 
-            - name: Assemble natives resources
+            - name: Download Darwin slice artifacts
+              uses: actions/download-artifact@v8
+              with:
+                  path: /tmp/natives-artifacts/darwin
+                  pattern: "darwin-slice-*"
+                  merge-multiple: false
+
+            - name: Assemble universal macOS binary with llvm-lipo
               run: |
-                  for dir in /tmp/natives-artifacts/natives-*/; do
-                      target=$(basename "$dir" | sed 's/^natives-//')
+                  if ! command -v llvm-lipo >/dev/null 2>&1; then
+                      sudo apt-get update -qq
+                      sudo apt-get install -y llvm
+                  fi
+                  mkdir -p /tmp/natives-resources/natives/darwin
+                  llvm-lipo -create \
+                      /tmp/natives-artifacts/darwin/darwin-slice-darwin-x86-64/libconnector.dylib \
+                      /tmp/natives-artifacts/darwin/darwin-slice-darwin-aarch64/libconnector.dylib \
+                      -output /tmp/natives-resources/natives/darwin/libconnector.dylib
+                  llvm-lipo -info /tmp/natives-resources/natives/darwin/libconnector.dylib
+                  python3 natives/scripts/validate-native.py \
+                      --target darwin \
+                      /tmp/natives-resources/natives/darwin/libconnector.dylib
+
+            - name: Assemble remaining natives resources
+              run: |
+                  for dir in /tmp/natives-artifacts/targets/native-target-*/; do
+                      target=$(basename "$dir" | sed 's/^native-target-//')
                       dest="/tmp/natives-resources/natives/${target}"
                       mkdir -p "$dest"
                       cp "$dir"* "$dest/"
                   done
+                  find /tmp/natives-resources/natives -maxdepth 2 -type f | sort
+                  COUNT=$(find /tmp/natives-resources/natives -maxdepth 2 -type f | wc -l)
+                  if [ "$COUNT" -ne 16 ]; then
+                      echo "Expected 16 packaged native binaries, found $COUNT"
+                      exit 1
+                  fi
 
             - name: Upload combined artifact
               uses: actions/upload-artifact@v7
@@ -769,9 +467,6 @@ jobs:
 
                     - label: darwin-intel
                       runner: macos-26-intel
-
-                    - label: darwin-arm
-                      runner: macos-26
 
                     - label: win-x86-64
                       runner: windows-latest
@@ -807,4 +502,37 @@ jobs:
 
             - name: Test natives (${{ matrix.label }})
               shell: bash
+              run: ./gradlew :main:test --no-daemon
+
+    # Non-blocking macOS ARM smoke test for standalone workflow_dispatch runs.
+    # (When invoked via workflow_call from build.yml, build.yml runs this in
+    # parallel with build/release so scarce macos-26 runners never block publishing.)
+    test-darwin-arm:
+        needs: [package-natives]
+        if: github.event_name == 'workflow_dispatch'
+        runs-on: macos-26
+        continue-on-error: true
+        timeout-minutes: 20
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Download natives
+              uses: actions/download-artifact@v8
+              with:
+                  name: natives-resources
+                  path: main/build/embedded-natives
+
+            - name: Setup Java
+              uses: actions/setup-java@v6
+              with:
+                  distribution: zulu
+                  java-version: 17
+
+            - name: Setup Gradle
+              uses: gradle/actions/setup-gradle@v6
+              with:
+                  cache-provider: 'basic'
+
+            - name: Test natives (darwin-arm)
               run: ./gradlew :main:test --no-daemon

@@ -43,7 +43,7 @@ jobs:
             - name: Compute natives cache key
               id: cache-key
               run: |
-                  KEY="natives-resources-v2-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}"
+                  KEY="natives-resources-v3-${{ hashFiles('natives/**', '.github/workflows/build-natives.yml') }}"
                   echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
             - name: Check natives cache
@@ -230,3 +230,35 @@ jobs:
               with:
                   tag_name: ${{ env.TAG_NAME }}
                   files: "release-artifacts/**/*.jar"
+
+    # Best-effort macOS ARM64 smoke test. Runs in parallel with build/release
+    # (neither depends on it) so scarce macos-26 runner queues never block builds.
+    test-darwin-arm:
+        needs: [build-natives]
+        if: needs.build-natives.result == 'success'
+        runs-on: macos-26
+        continue-on-error: true
+        timeout-minutes: 20
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Download natives
+              uses: actions/download-artifact@v8
+              with:
+                  name: natives-resources
+                  path: main/build/embedded-natives
+
+            - name: Setup Java
+              uses: actions/setup-java@v6
+              with:
+                  distribution: zulu
+                  java-version: 17
+
+            - name: Setup Gradle
+              uses: gradle/actions/setup-gradle@v6
+              with:
+                  cache-provider: 'basic'
+
+            - name: Test natives (darwin-arm)
+              run: ./gradlew :main:test --no-daemon
