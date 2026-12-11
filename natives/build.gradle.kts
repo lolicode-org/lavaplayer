@@ -1,4 +1,3 @@
-import org.apache.tools.ant.taskdefs.condition.Os
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
@@ -172,7 +171,7 @@ tasks.register("load") {
                 .renameTo(file("$projectDir/opus/opus"))
         }
 
-        if (!Os.isFamily(Os.FAMILY_WINDOWS) && !file("$projectDir/mp3/mpg123").exists()) {
+        if (!file("$projectDir/mp3/mpg123").exists()) {
             val downloadPath = "${layout.buildDirectory.get()}/tmp/temp.tar.bz2"
 
             downloadFile(
