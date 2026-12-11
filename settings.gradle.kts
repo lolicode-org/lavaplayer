@@ -25,7 +25,7 @@ dependencyResolutionManagement {
 fun VersionCatalogBuilder.common() {
     version("slf4j") {
         require("[2.0, 3.0[")
-        prefer("2.0.19")
+        prefer("2.0.20")
     }
     library("slf4j", "org.slf4j", "slf4j-api").versionRef("slf4j")
     version("commons-io") {
@@ -37,7 +37,7 @@ fun VersionCatalogBuilder.common() {
 
     version("jackson") {
         require("[2.0, 3.0[")
-        prefer("2.22.2")
+        prefer("2.23.0")
     }
     library("jackson-core", "com.fasterxml.jackson.core", "jackson-core").versionRef("jackson")
     library("jackson-databind", "com.fasterxml.jackson.core", "jackson-databind").versionRef("jackson")
@@ -48,7 +48,7 @@ fun VersionCatalogBuilder.common() {
     }
     library("httpclient", "org.apache.httpcomponents", "httpclient").versionRef("httpclient")
 
-    library("jsoup", "org.jsoup", "jsoup").version("1.23.2")
+    library("jsoup", "org.jsoup", "jsoup").version("1.24.1")
     library("json", "org.json", "json").version("20260814")
 }
 
@@ -57,7 +57,7 @@ fun VersionCatalogBuilder.others() {
 }
 
 fun VersionCatalogBuilder.test() {
-    library("junit-jupiter", "org.junit.jupiter", "junit-jupiter").version("5.14.4")
-    library("junit-platform-launcher", "org.junit.platform", "junit-platform-launcher").version("1.14.4")
-    library("logback-classic", "ch.qos.logback", "logback-classic").version("1.6.3")
+    library("junit-jupiter", "org.junit.jupiter", "junit-jupiter").version("5.14.5")
+    library("junit-platform-launcher", "org.junit.platform", "junit-platform-launcher").version("1.14.5")
+    library("logback-classic", "ch.qos.logback", "logback-classic").version("1.6.8")
 }
