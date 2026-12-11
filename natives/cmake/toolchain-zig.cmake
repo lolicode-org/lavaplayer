@@ -1,0 +1,45 @@
+# Generic CMake toolchain file for cross-compiling via Zig wrapper scripts.
+#
+# Required environment variables (or equivalent -D cache variables):
+#   ZIG_TOOLCHAIN_BIN    — directory containing cc, cxx, ar, ranlib, rc wrappers
+#   ZIG_SYSTEM_NAME      — target CMAKE_SYSTEM_NAME (Linux, Darwin, Windows)
+#   ZIG_SYSTEM_PROCESSOR — target CMAKE_SYSTEM_PROCESSOR (x86_64, x86, arm, aarch64, arm64, AMD64, X86, ARM64)
+
+if(NOT DEFINED ZIG_TOOLCHAIN_BIN AND DEFINED ENV{ZIG_TOOLCHAIN_BIN})
+    set(ZIG_TOOLCHAIN_BIN "$ENV{ZIG_TOOLCHAIN_BIN}" CACHE PATH "Directory containing Zig compiler wrapper scripts")
+endif()
+if(NOT DEFINED ZIG_SYSTEM_NAME AND DEFINED ENV{ZIG_SYSTEM_NAME})
+    set(ZIG_SYSTEM_NAME "$ENV{ZIG_SYSTEM_NAME}" CACHE STRING "Target CMAKE_SYSTEM_NAME")
+endif()
+if(NOT DEFINED ZIG_SYSTEM_PROCESSOR AND DEFINED ENV{ZIG_SYSTEM_PROCESSOR})
+    set(ZIG_SYSTEM_PROCESSOR "$ENV{ZIG_SYSTEM_PROCESSOR}" CACHE STRING "Target CMAKE_SYSTEM_PROCESSOR")
+endif()
+
+if(NOT ZIG_TOOLCHAIN_BIN OR NOT ZIG_SYSTEM_NAME OR NOT ZIG_SYSTEM_PROCESSOR)
+    message(FATAL_ERROR "ZIG_TOOLCHAIN_BIN, ZIG_SYSTEM_NAME, and ZIG_SYSTEM_PROCESSOR must be set")
+endif()
+
+set(CMAKE_SYSTEM_NAME "${ZIG_SYSTEM_NAME}")
+set(CMAKE_SYSTEM_PROCESSOR "${ZIG_SYSTEM_PROCESSOR}")
+
+set(CMAKE_C_COMPILER "${ZIG_TOOLCHAIN_BIN}/cc")
+set(CMAKE_CXX_COMPILER "${ZIG_TOOLCHAIN_BIN}/cxx")
+set(CMAKE_ASM_COMPILER "${ZIG_TOOLCHAIN_BIN}/cc")
+set(CMAKE_AR "${ZIG_TOOLCHAIN_BIN}/ar")
+set(CMAKE_RANLIB "${ZIG_TOOLCHAIN_BIN}/ranlib")
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # CMake requires CMAKE_INSTALL_NAME_TOOL when targeting Darwin; we don't rewrite install names post-link.
+    find_program(_LLVM_INSTALL_NAME_TOOL NAMES llvm-install-name-tool)
+    if(_LLVM_INSTALL_NAME_TOOL)
+        set(CMAKE_INSTALL_NAME_TOOL "${_LLVM_INSTALL_NAME_TOOL}")
+    else()
+        set(CMAKE_INSTALL_NAME_TOOL "/bin/true")
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    set(CMAKE_RC_COMPILER "${ZIG_TOOLCHAIN_BIN}/rc")
+endif()
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

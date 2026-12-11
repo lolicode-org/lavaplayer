@@ -4,17 +4,29 @@ project(connector C)
 set(LAVA_JNI_PREFIX "org_lolicode_lavaplayer" CACHE STRING
 	"JNI package prefix for lavaplayer native classes, using JNI-mangled underscores")
 
+# Use SYSTEM includes for JDK headers so third-party header warnings (e.g. __stdcall on variadic
+# pointers in jni.h under Clang for win-x86) do not fail -Werror.
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
-	include_directories("$ENV{JAVA_HOME}/include/win32")
+	if(EXISTS "$ENV{JAVA_HOME}/include/win32")
+		include_directories(SYSTEM "$ENV{JAVA_HOME}/include/win32")
+	else()
+		include_directories(SYSTEM "${CMAKE_CURRENT_SOURCE_DIR}/cross-include/win32")
+	endif()
 	set(STATISTICS_SOURCE_OS "win")
 elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Android")
 	# Android/Bionic is a distinct package target, but the CPU statistics JNI uses the same /proc files as Linux.
 	set(STATISTICS_SOURCE_OS "linux")
 elseif(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
-	include_directories("$ENV{JAVA_HOME}/include/linux")
+	include_directories(SYSTEM "$ENV{JAVA_HOME}/include/linux")
 	set(STATISTICS_SOURCE_OS "linux")
 else()
-	include_directories("$ENV{JAVA_HOME}/include/darwin")
+	# OpenJDK's unix/native/include/jni_md.h is shared between Linux and Darwin, so cross-compiling
+	# Darwin from Linux can safely fall back to include/linux.
+	if(EXISTS "$ENV{JAVA_HOME}/include/darwin")
+		include_directories(SYSTEM "$ENV{JAVA_HOME}/include/darwin")
+	else()
+		include_directories(SYSTEM "$ENV{JAVA_HOME}/include/linux")
+	endif()
 	set(STATISTICS_SOURCE_OS "darwin")
 endif()
 
@@ -28,16 +40,19 @@ elseif(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
 	set(COMPILER_FLAGS "-fvisibility=hidden -fdata-sections -ffunction-sections")
 	set(COMPILER_FLAGS_DEBUG "-g")
 	set(COMPILER_FLAGS_RELEASE "-O3 -DNDEBUG")
-	set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-dead_strip")
+	# Strip local symbols (-Wl,-x) at link time so Zig's ad-hoc LC_CODE_SIGNATURE on arm64 stays valid.
+	set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-dead_strip -Wl,-x")
 else()
 	set(COMPILER_FLAGS "-Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -fvisibility=hidden -fdata-sections -ffunction-sections")
 	set(COMPILER_FLAGS_DEBUG "-g")
 	set(COMPILER_FLAGS_RELEASE "-O3 -DNDEBUG")
-	# --exclude-libs,ALL is GNU ld only; lld (Windows cross, musl/Zig) does not support it
-	if ("${CMAKE_C_COMPILER_ID}" STREQUAL "GNU")
-		set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--strip-all")
-	else()
+	# --exclude-libs,ALL is GNU ld only; lld (Windows/Zig/Android) does not support it.
+	if ("${CMAKE_SYSTEM_NAME}" STREQUAL "Windows")
 		set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,--gc-sections -Wl,--strip-all")
+	elseif ("${CMAKE_C_COMPILER_ID}" STREQUAL "GNU")
+		set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-Bsymbolic -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--strip-all")
+	else()
+		set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-Bsymbolic -Wl,--gc-sections -Wl,--strip-all")
 	endif()
 endif()
 
@@ -47,7 +62,7 @@ set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} ${COMPILER_FLAGS} ${COMPILER
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} ${COMPILER_FLAGS} ${COMPILER_FLAGS_RELEASE}")
 
 if(NOT "${CMAKE_SYSTEM_NAME}" STREQUAL "Android")
-	include_directories("$ENV{JAVA_HOME}/include/")
+	include_directories(SYSTEM "$ENV{JAVA_HOME}/include/")
 endif()
 
 include_directories("${samplerate_SOURCE_DIR}/include")
@@ -60,14 +75,22 @@ link_directories("../libs/64")
 
 if (DEFINED ENV{DIST_DIR})
 	set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "$ENV{DIST_DIR}")
+	set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "$ENV{DIST_DIR}")
 	set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "$ENV{DIST_DIR}")
 endif()
 
-if(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
-	add_library(connector SHARED samplerate.c fdk-aac.c vorbis.c opus.c mpg123.c)
-else()
-        add_library(connector SHARED samplerate.c fdk-aac.c vorbis.c opus.c mpg123.c ${STATISTICS_SOURCE_OS}/statistics.c)
+set(CONNECTOR_SOURCES samplerate.c fdk-aac.c vorbis.c opus.c mpg123.c)
+if(NOT ${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
+	list(APPEND CONNECTOR_SOURCES ${STATISTICS_SOURCE_OS}/statistics.c)
 endif()
+
+if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+	set(_WIN_X86_DEF "${CMAKE_CURRENT_BINARY_DIR}/connector-win-x86.def")
+	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/connector-win-x86.def.in" "${_WIN_X86_DEF}" @ONLY)
+	list(APPEND CONNECTOR_SOURCES "${_WIN_X86_DEF}")
+endif()
+
+add_library(connector SHARED ${CONNECTOR_SOURCES})
 
 target_include_directories(connector PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
