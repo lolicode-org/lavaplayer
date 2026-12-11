@@ -112,7 +112,8 @@ tasks.register("load") {
             }
 
             copy {
-                from("$unpackPath/fdk-aac-$fdkAacVersion")
+                // Since fdk-aac 3.0.0, the original C++ library sources live under cpp/.
+                from("$unpackPath/fdk-aac-$fdkAacVersion/cpp")
                 into("$projectDir/fdk-aac")
                 exclude("CMakeLists.txt")
             }

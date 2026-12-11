@@ -207,16 +207,8 @@ fi
 # ---------------------------------------------------------------------------
 # 4. mpg123
 # ---------------------------------------------------------------------------
-# Upstream mpg123 getcpuflags_arm.c checks only `#ifndef _M_ARM` (32-bit Windows ARM)
-# and forgets `_WIN32` / `_M_ARM64`, causing it to include POSIX sigaction on Windows ARM64.
-MPG123_CPUFLAGS_ARM="$NATIVES_DIR/mp3/mpg123/src/libmpg123/getcpuflags_arm.c"
-if [ -f "$MPG123_CPUFLAGS_ARM" ] && grep -q '#ifndef _M_ARM$' "$MPG123_CPUFLAGS_ARM"; then
-    sed 's/#ifndef _M_ARM$/#if !defined(_M_ARM) \&\& !defined(_WIN32)/g' "$MPG123_CPUFLAGS_ARM" > "${MPG123_CPUFLAGS_ARM}.tmp"
-    mv "${MPG123_CPUFLAGS_ARM}.tmp" "$MPG123_CPUFLAGS_ARM"
-fi
-
 # Use CMake (available since mpg123 1.32) to avoid autotools regeneration issues:
-# mpg123 1.33.x tarballs have m4/ files with newer mtimes than configure.
+# mpg123 tarballs can have m4/ files with newer mtimes than configure.
 build_cmake_static_lib mpg123 "$NATIVES_DIR/mp3/mpg123/ports/cmake" libmpg123.a \
     -DBUILD_LIBOUT123=OFF \
     -DBUILD_PROGRAMS=OFF
