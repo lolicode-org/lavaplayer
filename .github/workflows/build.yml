@@ -38,7 +38,7 @@ jobs:
             cache-key: ${{ steps.cache-key.outputs.key }}
         steps:
             - name: Checkout
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
 
             - name: Compute natives cache key
               id: cache-key
@@ -82,7 +82,7 @@ jobs:
             packages: write
         steps:
             - name: Checkout
-              uses: actions/checkout@v6
+              uses: actions/checkout@v7
               with:
                   fetch-depth: 0
 
@@ -109,7 +109,7 @@ jobs:
                   key: ${{ needs.check-natives-cache.outputs.cache-key }}
 
             - name: Setup Java
-              uses: actions/setup-java@v5
+              uses: actions/setup-java@v6
               with:
                   distribution: zulu
                   java-version: 17  # gradle 9 requires Java 17
@@ -226,7 +226,7 @@ jobs:
                   path: release-artifacts
 
             - name: Publish GitHub Release
-              uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda
+              uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
               with:
                   tag_name: ${{ env.TAG_NAME }}
                   files: "release-artifacts/**/*.jar"
